@@ -30,7 +30,7 @@
     function guardar(data) { try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; } }
     const SEMILLA = { cuentas: [ { id: "c1", nombre: "Hermano", rol: "Edgar · Nómina", nota: "" }, { id: "c2", nombre: "Lalo", rol: "Primo · Cliente", nota: "" }, { id: "c3", nombre: "Papá", rol: "Familia", nota: "" }, { id: "c4", nombre: "JMGC", rol: "Razón social", nota: "" }, { id: "c5", nombre: "Cemcoyaa", rol: "Razón social", nota: "" }, { id: "c6", nombre: "Itzayana", rol: "Razón social", nota: "" } ], movimientos: [ { id: "m1", cuentaId: "c1", fecha: "2026-07-13", concepto: "Nómina", monto: 47470.64, tipo: "recibi", medio: "nómina", creado: 1725811200000 }, { id: "m2", cuentaId: "c1", fecha: "2026-07-28", concepto: "Nómina", monto: 40995.15, tipo: "recibi", medio: "nómina", creado: 1725897600000 }, { id: "m3", cuentaId: "c1", fecha: "2026-08-13", concepto: "Nómina", monto: 44232.89, tipo: "recibi", medio: "nómina", creado: 1726161600000 }, { id: "m4", cuentaId: "c1", fecha: "2026-08-28", concepto: "Nómina", monto: 44232.9, tipo: "recibi", medio: "nómina", creado: 1726248000000 }, { id: "m5", cuentaId: "c1", fecha: "2026-09-08", concepto: "Entregas julio-agosto: efectivo, transferencias, descuentos de deuda", monto: 181000, tipo: "entregue", medio: "acumulado", creado: 1725811200000 } ], obligaciones: [], pendientes: [] };
     const mxn = (n) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const hoy = () => new Date().toISOString().slice(0, 10);
+    const hoy = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
     const uid = () => Math.random().toString(36).slice(2, 10);
     const efecto = (mov) => (mov.tipo === "recibi" ? -mov.monto : mov.monto);
     const r2 = (n) => Math.round(n * 100) / 100;
@@ -102,7 +102,7 @@
             ))}
           </div>
           {vista === "libreta" && <VistaLibreta data={{ cuentas, movimientos }} setMovimientos={setMovimientos} cuentaActiva={cuentaActiva} setCuentaActiva={setCuentaActiva} cuentas={cuentas} />}
-          {vista === "cruces" && <VistaCruces cuentas={cuentas} movimientos={movimientos} abrirLibreta={(id) => { setCuentaActiva(id); setVista("libreta"); }} />}
+          {vista === "cruces" && <VistaCruces cuentas={cuentas} movimientos={movimientos} setMovimientos={setMovimientos} abrirLibreta={(id) => { setCuentaActiva(id); setVista("libreta"); }} />}
           {vista === "obligaciones" && <VistaObligaciones data={{ cuentas, obligaciones }} setData={setObligaciones} cuentas={cuentas} />}
           {vista === "pendientes" && <VistaPendientes data={{ cuentas, movimientos, obligaciones, pendientes }} setData={setPendientes} cuentas={cuentas} />}
         </div>
@@ -143,7 +143,7 @@
       };
 
       const borrarMovimiento = (mov) => {
-        if (!window.confirm("¿Eliminar este movimiento?\n\n" + mov.fecha + " · " + mov.concepto + "\n" + (mov.tipo === "recibi" ? "Recibí " : "Entregué ") + mxn(mov.monto))) return;
+        if (!window.confirm("¿Eliminar este movimiento?\n\n" + mov.fecha + " · " + mov.concepto + "\n" + (mov.tipo === "recibi" ? "Recibí " : "Entregué ") + mxn(mov.monto) + (mov.cruce ? "\n\nEs parte de un cruce: aquí solo se borra este lado. Para borrar los dos, hazlo en Cruces." : ""))) return;
         setMovimientos((prev) => prev.filter((x) => x.id !== mov.id));
       };
 
@@ -151,7 +151,7 @@
         if (!modalEdicion) return;
         const monto = parseFloat(String(edicionMonto).replace(/[^0-9.]/g, ""));
         if (!monto) return;
-        const movActualizado = { id: modalEdicion, cuentaId: cuentaActiva, fecha: edicionFecha, concepto: edicionConcepto, monto, tipo: edicionTipo, medio: edicionMedio, creado: Date.now() };
+        const movActualizado = { ...(data.movimientos.find((x) => x.id === modalEdicion) || {}), id: modalEdicion, cuentaId: cuentaActiva, fecha: edicionFecha, concepto: edicionConcepto, monto, tipo: edicionTipo, medio: edicionMedio, creado: Date.now() };
         await supabase.from("movimientos").update(movActualizado).eq("id", modalEdicion);
         setMovimientos((prev) => prev.map((m) => (m.id === modalEdicion ? movActualizado : m)));
         setModalEdicion(null);
@@ -280,7 +280,51 @@
       );
     }
 
-    function VistaCruces({ cuentas, movimientos, abrirLibreta }) {
+    function VistaCruces({ cuentas, movimientos, setMovimientos, abrirLibreta }) {
+      const [de, setDe] = useState("");
+      const [a, setA] = useState("");
+      const [monto, setMonto] = useState("");
+      const [concepto, setConcepto] = useState("");
+      const [fecha, setFecha] = useState(hoy());
+      const [aviso, setAviso] = useState(null);
+      const nombre = (id) => (id === "yo" ? "Yo" : (cuentas.find((c) => c.id === id) || {}).nombre || "?");
+      const n = r2(parseFloat(String(monto).replace(/[^0-9.]/g, "")) || 0);
+      const pasos = [];
+      if (de && a && de !== a && n > 0) {
+        if (de !== "yo") pasos.push("Recibí " + mxn(n) + " en " + nombre(de));
+        if (a !== "yo") pasos.push("Entregué " + mxn(n) + " en " + nombre(a));
+      }
+
+      const registrar = () => {
+        const falta = !de || !a ? "Elige De y A." : de === a ? "De y A no pueden ser el mismo." : !(n > 0) ? "Pon el monto." : !concepto.trim() ? "Pon el concepto." : !fecha ? "Pon la fecha." : "";
+        if (falta) { setAviso({ ok: false, texto: falta }); return; }
+        const base = { fecha, concepto: concepto.trim() + " (" + nombre(de) + " → " + nombre(a) + ")", monto: n, medio: "cruce", creado: Date.now(), cruce: "x" + uid(), de, a };
+        const nuevos = [];
+        if (de !== "yo") nuevos.push({ ...base, id: uid(), cuentaId: de, tipo: "recibi" });
+        if (a !== "yo") nuevos.push({ ...base, id: uid(), cuentaId: a, tipo: "entregue" });
+        setMovimientos((prev) => [...prev, ...nuevos]);
+        setAviso({ ok: true, texto: "Guardado: " + pasos.join(" y ") + "." });
+        setMonto("");
+        setConcepto("");
+      };
+
+      const grupos = {};
+      movimientos.forEach((m) => { if (m.cruce) (grupos[m.cruce] = grupos[m.cruce] || []).push(m); });
+      const cruces = Object.keys(grupos).map((k) => {
+        const g = grupos[k];
+        const m = g[0];
+        return { ...m, id: k, incompleto: g.length < (m.de !== "yo" ? 1 : 0) + (m.a !== "yo" ? 1 : 0) };
+      }).sort((x, y) => (x.fecha === y.fecha ? (y.creado || 0) - (x.creado || 0) : x.fecha < y.fecha ? 1 : -1));
+
+      const borrarCruce = (c) => {
+        if (!window.confirm("¿Borrar este cruce?\n\n" + c.fecha + " · " + c.concepto + "\n" + mxn(c.monto) + "\n\nSe quita de las libretas.")) return;
+        setMovimientos((prev) => prev.filter((m) => m.cruce !== c.id));
+        setAviso(null);
+      };
+
+      const inp = { background: COLORES.fondo, border: `1px solid ${COLORES.borde}`, padding: "10px 12px", fontSize: 14, color: COLORES.texto, borderRadius: 6, width: "100%" };
+      const etiqueta = { fontSize: 11, color: COLORES.textoSecundario, display: "block", marginBottom: 6 };
+      const opciones = [<option key="" value="">Elige…</option>, <option key="yo" value="yo">Yo (José Manuel)</option>, ...cuentas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)];
       // Resumen calculado de las libretas: positivo = le debes, negativo = te debe. No guarda nada.
       const filas = cuentas.map((c) => {
         const movs = movimientos.filter((m) => m.cuentaId === c.id);
@@ -301,6 +345,38 @@
       );
       return (
         <div>
+          <h2 style={{ fontSize: 28, fontWeight: 700, marginBottom: 8 }}>Registrar cruce</h2>
+          <p style={{ fontSize: 14, color: COLORES.textoSecundario, marginBottom: 16 }}>De dónde salió el dinero y a quién le llegó. Se anota solo en las libretas.</p>
+          <div style={{ background: COLORES.fondoCard, border: `1px solid ${COLORES.borde}`, borderRadius: 12, padding: 20, marginBottom: 24 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 12 }}>
+              <div><label style={etiqueta}>De</label><select value={de} onChange={(e) => { setDe(e.target.value); setAviso(null); }} style={inp}>{opciones}</select></div>
+              <div><label style={etiqueta}>A</label><select value={a} onChange={(e) => { setA(e.target.value); setAviso(null); }} style={inp}>{opciones}</select></div>
+              <div><label style={etiqueta}>Monto</label><input placeholder="0.00" inputMode="decimal" value={monto} onChange={(e) => { setMonto(e.target.value); setAviso(null); }} style={inp} /></div>
+              <div><label style={etiqueta}>Fecha</label><input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} style={inp} /></div>
+            </div>
+            <div style={{ marginBottom: 12 }}><label style={etiqueta}>Concepto</label><input placeholder="Pago tarjeta de papá, cobro en terminal…" value={concepto} onChange={(e) => { setConcepto(e.target.value); setAviso(null); }} style={inp} /></div>
+            {pasos.length > 0 && <div style={{ fontSize: 13, color: COLORES.acento, marginBottom: 12 }}>Se va a anotar: {pasos.join(" y ")}.</div>}
+            <button onClick={registrar} style={{ background: COLORES.acento, color: COLORES.fondo, padding: "12px 20px", borderRadius: 6, border: "none", cursor: "pointer", fontWeight: 700 }}>Guardar cruce</button>
+            {aviso && <div style={{ marginTop: 12, fontSize: 13, color: aviso.ok ? COLORES.acentoVerde : COLORES.acentoRojo }}>{aviso.ok ? "✅ " : "⚠️ "}{aviso.texto}</div>}
+          </div>
+
+          {cruces.length > 0 && (
+            <div style={{ marginBottom: 32 }}>
+              <h3 style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Cruces guardados ({cruces.length})</h3>
+              {cruces.map((c) => (
+                <div key={c.id} style={{ background: COLORES.fondoCard, border: `1px solid ${COLORES.borde}`, borderRadius: 8, padding: "12px 16px", marginBottom: 8, display: "flex", alignItems: "center", gap: 12 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{nombre(c.de)} → {nombre(c.a)}</div>
+                    <div style={{ fontSize: 12, color: COLORES.textoSecundario }}>{c.fecha} · {c.concepto}</div>
+                    {c.incompleto && <div style={{ fontSize: 11, color: COLORES.accentoOrange }}>⚠ le falta un lado (se borró en la libreta)</div>}
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{mxn(c.monto)}</div>
+                  <button onClick={() => borrarCruce(c)} title="Borrar cruce" style={{ background: "none", border: "none", cursor: "pointer", fontSize: 16 }}>🗑️</button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <h2 style={{ fontSize: 28, fontWeight: 700, marginBottom: 8 }}>Resumen de saldos</h2>
           <p style={{ fontSize: 14, color: COLORES.textoSecundario, marginBottom: 24 }}>Se calcula solo con lo que anotas en las libretas. Toca un nombre para ver su libreta.</p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 24 }}>
