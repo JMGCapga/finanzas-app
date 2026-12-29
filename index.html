@@ -102,7 +102,7 @@
             ))}
           </div>
           {vista === "libreta" && <VistaLibreta data={{ cuentas, movimientos }} setMovimientos={setMovimientos} cuentaActiva={cuentaActiva} setCuentaActiva={setCuentaActiva} cuentas={cuentas} />}
-          {vista === "cruces" && <VistaCruces data={{ cuentas, obligaciones }} setData={setObligaciones} cuentas={cuentas} />}
+          {vista === "cruces" && <VistaCruces cuentas={cuentas} movimientos={movimientos} abrirLibreta={(id) => { setCuentaActiva(id); setVista("libreta"); }} />}
           {vista === "obligaciones" && <VistaObligaciones data={{ cuentas, obligaciones }} setData={setObligaciones} cuentas={cuentas} />}
           {vista === "pendientes" && <VistaPendientes data={{ cuentas, movimientos, obligaciones, pendientes }} setData={setPendientes} cuentas={cuentas} />}
         </div>
@@ -280,31 +280,45 @@
       );
     }
 
-    function VistaCruces({ data, setData, cuentas }) {
-      const [de, setDe] = useState(cuentas?.[5]?.id);
-      const [a, setA] = useState(cuentas?.[0]?.id);
-      const [monto, setMonto] = useState("");
-      const [concepto, setConcepto] = useState("");
-      const agregarCruce = async () => {
-        const n = parseFloat(String(monto).replace(/[^0-9.]/g, ""));
-        if (!n || !de || !a || de === a) return;
-        const nuevoObligo = { id: uid(), de, a, monto: n, concepto: concepto.trim() || "Cruce", hecho: false };
-        await supabase.from("obligaciones").insert([nuevoObligo]);
-        setMonto("");
-        setConcepto("");
-      };
-      const inp = { background: COLORES.fondoCard, border: `1px solid ${COLORES.borde}`, padding: "10px 12px", fontSize: 13, color: COLORES.texto, borderRadius: 6, outline: "none" };
+    function VistaCruces({ cuentas, movimientos, abrirLibreta }) {
+      // Resumen calculado de las libretas: positivo = le debes, negativo = te debe. No guarda nada.
+      const filas = cuentas.map((c) => {
+        const movs = movimientos.filter((m) => m.cuentaId === c.id);
+        const recibido = r2(movs.filter((m) => m.tipo === "recibi").reduce((s, m) => s + m.monto, 0));
+        const entregado = r2(movs.filter((m) => m.tipo === "entregue").reduce((s, m) => s + m.monto, 0));
+        return { id: c.id, nombre: c.nombre, rol: c.rol, cuantos: movs.length, recibido, entregado, saldo: r2(recibido - entregado) };
+      });
+      const conSaldo = filas.filter((f) => f.saldo !== 0).sort((a, b) => Math.abs(b.saldo) - Math.abs(a.saldo));
+      const sinSaldo = filas.filter((f) => f.saldo === 0);
+      const debes = r2(conSaldo.filter((f) => f.saldo > 0).reduce((s, f) => s + f.saldo, 0));
+      const teDeben = r2(conSaldo.filter((f) => f.saldo < 0).reduce((s, f) => s - f.saldo, 0));
+      const neto = r2(teDeben - debes);
+      const tarjeta = (titulo, valor, color) => (
+        <div style={{ background: COLORES.fondoCard, border: `2px solid ${color}`, borderRadius: 12, padding: 20 }}>
+          <div style={{ fontSize: 12, color: COLORES.textoSecundario, marginBottom: 8 }}>{titulo}</div>
+          <div style={{ fontSize: 24, fontWeight: 700, color }}>{mxn(valor)}</div>
+        </div>
+      );
       return (
-        <div><h2 style={{ fontSize: 28, fontWeight: 700, marginBottom: 8 }}>Cruces</h2><p style={{ fontSize: 14, color: COLORES.textoSecundario, marginBottom: 24 }}>Dinero que se mueve entre cuentas</p>
-          <div style={{ background: COLORES.fondoCard, border: `1px solid ${COLORES.borde}`, borderRadius: 12, padding: 20, marginBottom: 24 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-              <div><label style={{ fontSize: 11, color: COLORES.textoSecundario, display: "block", marginBottom: 6 }}>De</label><select value={de} onChange={(e) => setDe(e.target.value)} style={{ ...inp, width: 180 }}>{cuentas?.map((c) => (<option key={c.id} value={c.id}>{c.nombre}</option>))}</select></div>
-              <div><label style={{ fontSize: 11, color: COLORES.textoSecundario, display: "block", marginBottom: 6 }}>A</label><select value={a} onChange={(e) => setA(e.target.value)} style={{ ...inp, width: 180 }}>{cuentas?.map((c) => (<option key={c.id} value={c.id}>{c.nombre}</option>))}</select></div>
-              <div><label style={{ fontSize: 11, color: COLORES.textoSecundario, display: "block", marginBottom: 6 }}>Monto</label><input placeholder="0.00" value={monto} onChange={(e) => setMonto(e.target.value)} style={{ ...inp, width: 140 }} /></div>
-              <div><label style={{ fontSize: 11, color: COLORES.textoSecundario, display: "block", marginBottom: 6 }}>Concepto</label><input placeholder="Transferencia..." value={concepto} onChange={(e) => setConcepto(e.target.value)} style={{ ...inp, width: 200 }} /></div>
-              <button onClick={agregarCruce} style={{ background: COLORES.acento, color: COLORES.fondo, padding: "10px 20px", borderRadius: 6, cursor: "pointer", fontWeight: 600, border: "none", alignSelf: "flex-end" }}>Registrar</button>
-            </div>
+        <div>
+          <h2 style={{ fontSize: 28, fontWeight: 700, marginBottom: 8 }}>Resumen de saldos</h2>
+          <p style={{ fontSize: 14, color: COLORES.textoSecundario, marginBottom: 24 }}>Se calcula solo con lo que anotas en las libretas. Toca un nombre para ver su libreta.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 24 }}>
+            {tarjeta("Debes en total", debes, COLORES.accentoOrange)}
+            {tarjeta("Te deben en total", teDeben, COLORES.acentoVerde)}
+            {tarjeta(neto >= 0 ? "Neto a tu favor" : "Neto en contra", Math.abs(neto), neto >= 0 ? COLORES.acentoVerde : COLORES.acentoRojo)}
           </div>
+          {conSaldo.length === 0 && <p style={{ color: COLORES.textoSecundario }}>Nadie debe nada.</p>}
+          {conSaldo.map((f) => (
+            <button key={f.id} onClick={() => abrirLibreta(f.id)} style={{ width: "100%", textAlign: "left", background: COLORES.fondoCard, color: COLORES.texto, border: `1px solid ${COLORES.borde}`, borderLeft: `4px solid ${f.saldo > 0 ? COLORES.accentoOrange : COLORES.acentoVerde}`, borderRadius: 8, padding: "14px 16px", marginBottom: 10, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>{f.nombre}</div>
+                <div style={{ fontSize: 12, color: COLORES.textoSecundario }}>Recibí {mxn(f.recibido)} · Entregué {mxn(f.entregado)} · {f.cuantos} movimientos</div>
+              </div>
+              <div style={{ fontSize: 18, fontWeight: 700, color: f.saldo > 0 ? COLORES.accentoOrange : COLORES.acentoVerde }}>{f.saldo > 0 ? "Le debes " + mxn(f.saldo) : "Te debe " + mxn(-f.saldo)}</div>
+            </button>
+          ))}
+          {sinSaldo.length > 0 && <p style={{ fontSize: 12, color: COLORES.textoSecundario, marginTop: 8 }}>Sin saldo: {sinSaldo.map((f) => f.nombre).join(", ")}</p>}
         </div>
       );
     }
